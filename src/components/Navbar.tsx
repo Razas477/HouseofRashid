@@ -40,6 +40,7 @@ export function Navbar({
     { label: 'Bags', route: { page: 'bags' }, activeKey: 'bags' },
     { label: 'About Us', route: { page: 'about' }, activeKey: 'about' },
     { label: 'Contact', route: { page: 'contact' }, activeKey: 'contact' },
+    { label: 'Admin', route: { page: 'admin' }, activeKey: 'admin' },
   ];
 
   async function handleSearch(e: FormEvent) {

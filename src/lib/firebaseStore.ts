@@ -129,6 +129,7 @@ function mapDocToProduct(docId: string, data: Record<string, unknown>): Product 
     review_count: Number(data.review_count) || 0,
     is_sample: Number(data.is_sample) || 0,
     primary_image: primary,
+    video_url: clampStr(data.video_url || '', 500),
     images: (imageUrls.length > 0 ? imageUrls : [primary]).map((url, idx) => ({
       id: idx + 1,
       image_url: url,
@@ -201,7 +202,7 @@ export async function fetchStorefrontFromFirestore(): Promise<{
   const productsPath = 'products';
   try {
     const prodSnap = await getDocs(
-      query(collection(db, 'products'), where('isActive', '==', true), limit(50))
+      query(collection(db, 'products'), where('isActive', '==', true), limit(100))
     );
     products = prodSnap.docs
       .filter((d) => !REMOVED_SAMPLE_SLUGS.has(d.id))
@@ -267,9 +268,9 @@ export async function fetchProductsFromFirestore(filters?: {
           collection(db, 'products'),
           where('isActive', '==', true),
           where('category_slug', '==', filters.category),
-          limit(50)
+          limit(100)
         )
-      : query(collection(db, 'products'), where('isActive', '==', true), limit(50));
+      : query(collection(db, 'products'), where('isActive', '==', true), limit(100));
     const snap = await getDocs(qRef);
     all = snap.docs
       .filter((d) => !REMOVED_SAMPLE_SLUGS.has(d.id))
@@ -1081,6 +1082,11 @@ export async function seedCatalogToFirestore(payload: {
         'Transfer to House of Rashid PK00MEZN0000000000000000 and share receipt on WhatsApp.',
       600
     ),
+    hero_video_url: clampStr(payload.settings.hero_video_url || '', 500),
+    campaign_video_url: clampStr(
+      payload.settings.campaign_video_url || '/assets/aistudio/1796659589322626_35f34a26.mp4',
+      4000
+    ),
     updatedAt: serverTimestamp(),
   });
 
@@ -1128,24 +1134,38 @@ export async function seedCatalogToFirestore(payload: {
     });
   }
 
-  const existingProdSnap = await getDocs(query(collection(db, 'products'), limit(50)));
-  const existingProdIds = new Set(existingProdSnap.docs.map((d) => d.id));
+  const existingProdSnap = await getDocs(query(collection(db, 'products'), limit(100)));
+  const existingProdMap = new Map(existingProdSnap.docs.map((d) => [d.id, d.data()]));
 
   for (const oldSlug of REMOVED_SAMPLE_SLUGS) {
-    if (existingProdIds.has(oldSlug)) {
+    if (existingProdMap.has(oldSlug)) {
       batch.delete(doc(db, 'products', oldSlug));
-      existingProdIds.delete(oldSlug);
+      existingProdMap.delete(oldSlug);
     }
   }
 
   for (const prod of payload.products) {
     const prodSlug = toSafeSlug(prod.slug);
     if (REMOVED_SAMPLE_SLUGS.has(prodSlug)) continue;
-    if (existingProdIds.has(prodSlug)) continue;
     const urls =
       prod.images?.length > 0
-        ? prod.images.map((i) => clampStr(i.image_url, 300)).slice(0, 8)
-        : [clampStr(prod.primary_image, 300)];
+        ? prod.images.map((i) => clampStr(i.image_url, 500)).slice(0, 8)
+        : [clampStr(prod.primary_image, 500)];
+    const existingData = existingProdMap.get(prodSlug);
+    if (existingData) {
+      if (prod.category_slug === 'watches' && Number(existingData.price || 0) >= 20000) {
+        batch.update(doc(db, 'products', prodSlug), {
+          price: Number(prod.price),
+          old_price: prod.old_price ?? null,
+          discount_percent: Number(prod.discount_percent) || 0,
+          featured: prod.featured ? 1 : 0,
+          primary_image: clampStr(prod.primary_image || urls[0], 500),
+          imageUrls: urls,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      continue;
+    }
     batch.set(doc(db, 'products', prodSlug), {
       numericId: Number(prod.id) || 1,
       category_id: Number(prod.category_id) || 1,
@@ -1174,7 +1194,8 @@ export async function seedCatalogToFirestore(payload: {
       rating_avg: Number(prod.rating_avg) || 5,
       review_count: Number(prod.review_count) || 0,
       is_sample: prod.is_sample ? 1 : 0,
-      primary_image: clampStr(prod.primary_image || urls[0], 300),
+      primary_image: clampStr(prod.primary_image || urls[0], 500),
+      video_url: clampStr(prod.video_url || '', 500),
       imageUrls: urls,
       isActive: true,
       createdAt: serverTimestamp(),
@@ -1234,81 +1255,110 @@ export async function saveProductInFirestore(params: {
   discount_percent: number;
   stock: number;
   gender: 'Men' | 'Women' | 'Unisex';
+  sub_collection?: string;
   fragrance_family: string;
+  watch_style?: string;
+  bag_type?: string;
+  color?: string;
   scent_notes: string;
   short_description: string;
   description: string;
   featured: boolean;
+  is_best_seller?: boolean;
+  is_new_arrival?: boolean;
   images: string[];
+  video_url?: string;
 }): Promise<void> {
-  const slug = params.existingDocId || toSafeSlug(params.name);
-  const path = `products/${slug}`;
+  let slug = params.existingDocId || toSafeSlug(params.name);
   const urls =
     params.images.length > 0
-      ? params.images.map((u) => clampStr(u, 300)).slice(0, 8)
+      ? params.images.map((u) => clampStr(u, 500)).filter(Boolean).slice(0, 8)
       : ['/assets/aistudio/WhatsApp_Image_2026-12-07_at_6.39.15_PM__1__cff3bc6e.jpeg'];
+  const cleanVideoUrl = clampStr(params.video_url || '', 500);
 
   try {
     if (params.existingDocId) {
-      await updateDoc(doc(db, 'products', slug), {
-        category_id: params.category.id,
-        category_name: clampStr(params.category.name, 60),
-        category_slug: toSafeSlug(params.category.slug),
-        name: clampStr(params.name, 140),
-        slug,
-        brand: clampStr(params.brand || 'House of Rashid', 100),
-        price: Number(params.price),
-        old_price: params.old_price,
-        discount_percent: Number(params.discount_percent) || 0,
-        stock: Number(params.stock) || 0,
-        gender: params.gender,
-        fragrance_family: clampStr(params.fragrance_family, 60),
-        scent_notes: clampStr(params.scent_notes, 240),
-        short_description: clampStr(params.short_description || params.name, 360),
-        description: clampStr(params.description || params.short_description || params.name, 2000),
-        featured: params.featured ? 1 : 0,
-        primary_image: urls[0],
-        imageUrls: urls,
-        updatedAt: serverTimestamp(),
-      });
+      const path = `products/${slug}`;
+      try {
+        await updateDoc(doc(db, 'products', slug), {
+          category_id: params.category.id,
+          category_name: clampStr(params.category.name, 60),
+          category_slug: toSafeSlug(params.category.slug),
+          name: clampStr(params.name, 140),
+          slug,
+          brand: clampStr(params.brand || 'House of Rashid', 100),
+          price: Number(params.price),
+          old_price: params.old_price,
+          discount_percent: Number(params.discount_percent) || 0,
+          stock: Number(params.stock) || 0,
+          gender: params.gender,
+          sub_collection: clampStr(params.sub_collection || '', 80),
+          fragrance_family: clampStr(params.fragrance_family, 60),
+          watch_style: clampStr(params.watch_style || '', 60),
+          bag_type: clampStr(params.bag_type || '', 60),
+          color: clampStr(params.color || '', 60),
+          scent_notes: clampStr(params.scent_notes, 240),
+          short_description: clampStr(params.short_description || params.name, 360),
+          description: clampStr(params.description || params.short_description || params.name, 2000),
+          featured: params.featured ? 1 : 0,
+          is_best_seller: params.is_best_seller ? 1 : 0,
+          is_new_arrival: params.is_new_arrival ? 1 : 0,
+          primary_image: urls[0],
+          video_url: cleanVideoUrl,
+          imageUrls: urls,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
     } else {
-      await setDoc(doc(db, 'products', slug), {
-        numericId: params.numericId || Date.now(),
-        category_id: params.category.id,
-        category_name: clampStr(params.category.name, 60),
-        category_slug: toSafeSlug(params.category.slug),
-        name: clampStr(params.name, 140),
-        slug,
-        brand: clampStr(params.brand || 'House of Rashid', 100),
-        sku: toSafeSku(`HR-${Date.now().toString().slice(-6)}`),
-        price: Number(params.price),
-        old_price: params.old_price,
-        discount_percent: Number(params.discount_percent) || 0,
-        stock: Number(params.stock) || 0,
-        gender: params.gender,
-        sub_collection: '',
-        fragrance_family: clampStr(params.fragrance_family, 60),
-        watch_style: '',
-        bag_type: '',
-        color: '',
-        scent_notes: clampStr(params.scent_notes, 240),
-        short_description: clampStr(params.short_description || params.name, 360),
-        description: clampStr(params.description || params.short_description || params.name, 2000),
-        featured: params.featured ? 1 : 0,
-        is_best_seller: 0,
-        is_new_arrival: 1,
-        rating_avg: 5,
-        review_count: 0,
-        is_sample: 0,
-        primary_image: urls[0],
-        imageUrls: urls,
-        isActive: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const existingCheck = await getDoc(doc(db, 'products', slug));
+      if (existingCheck.exists()) {
+        slug = `${slug.slice(0, 120)}-${Date.now().toString().slice(-4)}`;
+      }
+      const path = `products/${slug}`;
+      try {
+        await setDoc(doc(db, 'products', slug), {
+          numericId: params.numericId || Date.now(),
+          category_id: params.category.id,
+          category_name: clampStr(params.category.name, 60),
+          category_slug: toSafeSlug(params.category.slug),
+          name: clampStr(params.name, 140),
+          slug,
+          brand: clampStr(params.brand || 'House of Rashid', 100),
+          sku: toSafeSku(`HR-${Date.now().toString().slice(-6)}`),
+          price: Number(params.price),
+          old_price: params.old_price,
+          discount_percent: Number(params.discount_percent) || 0,
+          stock: Number(params.stock) || 0,
+          gender: params.gender,
+          sub_collection: clampStr(params.sub_collection || '', 80),
+          fragrance_family: clampStr(params.fragrance_family, 60),
+          watch_style: clampStr(params.watch_style || '', 60),
+          bag_type: clampStr(params.bag_type || '', 60),
+          color: clampStr(params.color || '', 60),
+          scent_notes: clampStr(params.scent_notes, 240),
+          short_description: clampStr(params.short_description || params.name, 360),
+          description: clampStr(params.description || params.short_description || params.name, 2000),
+          featured: params.featured ? 1 : 0,
+          is_best_seller: params.is_best_seller ? 1 : 0,
+          is_new_arrival: params.is_new_arrival ? 1 : 0,
+          rating_avg: 5,
+          review_count: 0,
+          is_sample: 0,
+          primary_image: urls[0],
+          video_url: cleanVideoUrl,
+          imageUrls: urls,
+          isActive: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      }
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.WRITE, `products/${slug}`);
   }
 }
 
@@ -1374,6 +1424,8 @@ export async function saveSettingsInFirestore(draft: Record<string, string>): Pr
       social_tiktok: clampStr(draft.social_tiktok || '', 240),
       shipping_fee_pkr: clampStr(draft.shipping_fee_pkr || '0', 20),
       bank_transfer_instructions: clampStr(draft.bank_transfer_instructions || '', 600),
+      hero_video_url: clampStr(draft.hero_video_url || '', 500),
+      campaign_video_url: clampStr(draft.campaign_video_url || '', 4000),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

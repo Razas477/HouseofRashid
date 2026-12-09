@@ -8,11 +8,257 @@ import { db, initDatabase } from './server/db.ts';
 initDatabase();
 
 const app = express();
-app.use(express.json({ limit: '5mb' }));
 
 const uploadsDir = path.resolve('public', 'uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });
 app.use('/uploads', express.static(uploadsDir));
+
+const FIREBASE_PROJECT_ID = 'gen-lang-client-0002541605';
+const PRIMARY_FIREBASE_ADMIN_EMAIL = 'argamers3341@gmail.com';
+let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function getGoogleCerts(): Promise<Record<string, string>> {
+  if (cachedGoogleCerts && cachedGoogleCerts.expiresAt > Date.now()) {
+    return cachedGoogleCerts.certs;
+  }
+  const resp = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!resp.ok) {
+    throw new Error('Unable to fetch Google public certificates.');
+  }
+  const certs = (await resp.json()) as Record<string, string>;
+  const cacheHeader = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheHeader.match(/max-age=(\d+)/);
+  const ttlMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 300_000;
+  cachedGoogleCerts = { certs, expiresAt: Date.now() + ttlMs };
+  return certs;
+}
+
+async function verifyFirebaseAdminBearer(req: Request): Promise<boolean> {
+  const token = getBearerToken(req);
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const [headerB64, payloadB64, sigB64] = parts;
+    const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+      alg?: string;
+      kid?: string;
+    };
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      aud?: string;
+      iss?: string;
+      sub?: string;
+      exp?: number;
+      iat?: number;
+      email?: string;
+      email_verified?: boolean;
+    };
+    if (header.alg !== 'RS256' || !header.kid) return false;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      payload.aud !== FIREBASE_PROJECT_ID ||
+      payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+      !payload.sub ||
+      typeof payload.exp !== 'number' ||
+      payload.exp <= nowSec ||
+      typeof payload.iat !== 'number' ||
+      payload.iat > nowSec + 120 ||
+      payload.email_verified !== true ||
+      String(payload.email || '').toLowerCase() !== PRIMARY_FIREBASE_ADMIN_EMAIL
+    ) {
+      return false;
+    }
+    const certs = await getGoogleCerts();
+    const cert = certs[header.kid];
+    if (!cert) return false;
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    return verifier.verify(cert, sigB64, 'base64url');
+  } catch {
+    return false;
+  }
+}
+
+async function requireAnyAdmin(req: Request, res: Response, next: NextFunction) {
+  const session = getAuthSession(req, 'admin');
+  if (session) {
+    (req as Request & { adminId?: number }).adminId = session.subjectId;
+    next();
+    return;
+  }
+  const fbOk = await verifyFirebaseAdminBearer(req);
+  if (fbOk) {
+    next();
+    return;
+  }
+  res.status(401).json({ error: 'Admin authentication required.' });
+}
+
+const MEDIA_MIME_MAP: Record<string, { ext: string; mediaType: 'image' | 'video'; maxBytes: number }> = {
+  'image/png': { ext: '.png', mediaType: 'image', maxBytes: 5 * 1024 * 1024 },
+  'image/jpeg': { ext: '.jpg', mediaType: 'image', maxBytes: 5 * 1024 * 1024 },
+  'image/jpg': { ext: '.jpg', mediaType: 'image', maxBytes: 5 * 1024 * 1024 },
+  'image/webp': { ext: '.webp', mediaType: 'image', maxBytes: 5 * 1024 * 1024 },
+  'image/svg+xml': { ext: '.svg', mediaType: 'image', maxBytes: 2 * 1024 * 1024 },
+  'video/mp4': { ext: '.mp4', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+  'video/x-m4v': { ext: '.mp4', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+  'video/webm': { ext: '.webm', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+  'video/quicktime': { ext: '.mov', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+  'video/ogg': { ext: '.ogv', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+  'video/x-matroska': { ext: '.mkv', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+};
+
+const MEDIA_EXT_MAP: Record<string, { ext: string; mediaType: 'image' | 'video'; maxBytes: number }> = {
+  '.png': { ext: '.png', mediaType: 'image', maxBytes: 5 * 1024 * 1024 },
+  '.jpg': { ext: '.jpg', mediaType: 'image', maxBytes: 5 * 1024 * 1024 },
+  '.jpeg': { ext: '.jpg', mediaType: 'image', maxBytes: 5 * 1024 * 1024 },
+  '.webp': { ext: '.webp', mediaType: 'image', maxBytes: 5 * 1024 * 1024 },
+  '.svg': { ext: '.svg', mediaType: 'image', maxBytes: 2 * 1024 * 1024 },
+  '.mp4': { ext: '.mp4', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+  '.m4v': { ext: '.mp4', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+  '.webm': { ext: '.webm', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+  '.mov': { ext: '.mov', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+  '.ogv': { ext: '.ogv', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+  '.mkv': { ext: '.mkv', mediaType: 'video', maxBytes: 100 * 1024 * 1024 },
+};
+
+function resolveMediaSpec(mime: string, filename: string) {
+  const cleanMime = mime.split(';')[0].trim().toLowerCase();
+  if (MEDIA_MIME_MAP[cleanMime]) return MEDIA_MIME_MAP[cleanMime];
+  const ext = path.extname(filename).toLowerCase();
+  return MEDIA_EXT_MAP[ext] || null;
+}
+
+const chunksRootDir = path.resolve(uploadsDir, '.chunks');
+fs.mkdirSync(chunksRootDir, { recursive: true });
+
+app.post(
+  '/api/admin/upload-chunk',
+  requireAnyAdmin,
+  express.raw({ type: '*/*', limit: '2mb' }),
+  (req, res) => {
+    const uploadId = String(req.query.uploadId || '').trim();
+    const index = Number(req.query.index);
+    const total = Number(req.query.total);
+    const filename = String(req.query.filename || 'media');
+    const mime = String(req.query.mime || '');
+
+    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(uploadId)) {
+      res.status(400).json({ error: 'Invalid upload session identifier.' });
+      return;
+    }
+    if (!Number.isInteger(total) || total < 1 || total > 110 || !Number.isInteger(index) || index < 0 || index >= total) {
+      res.status(400).json({ error: 'Invalid chunk index or count.' });
+      return;
+    }
+
+    const spec = resolveMediaSpec(mime, filename);
+    if (!spec) {
+      res.status(400).json({ error: 'Unsupported media format. Upload PNG/JPG/WEBP images or MP4/WEBM/MOV videos.' });
+      return;
+    }
+
+    const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (buffer.length === 0 || buffer.length > 2 * 1024 * 1024) {
+      res.status(400).json({ error: 'Invalid media chunk size.' });
+      return;
+    }
+
+    const sessionDir = path.resolve(chunksRootDir, uploadId);
+    if (!sessionDir.startsWith(chunksRootDir + path.sep)) {
+      res.status(400).json({ error: 'Invalid chunk directory.' });
+      return;
+    }
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(path.join(sessionDir, `part_${String(index).padStart(4, '0')}`), buffer);
+
+    if (index < total - 1) {
+      res.status(202).json({ received: index, complete: false });
+      return;
+    }
+
+    let totalBytes = 0;
+    const buffers: Buffer[] = [];
+    for (let i = 0; i < total; i += 1) {
+      const partPath = path.join(sessionDir, `part_${String(i).padStart(4, '0')}`);
+      if (!fs.existsSync(partPath)) {
+        res.status(400).json({ error: `Missing chunk ${i + 1} of ${total}. Please retry upload.` });
+        return;
+      }
+      const partBuf = fs.readFileSync(partPath);
+      totalBytes += partBuf.length;
+      if (totalBytes > spec.maxBytes) {
+        fs.rmSync(sessionDir, { recursive: true, force: true });
+        res.status(400).json({ error: `File exceeds maximum size (${Math.round(spec.maxBytes / (1024 * 1024))}MB).` });
+        return;
+      }
+      buffers.push(partBuf);
+    }
+
+    const safeBase =
+      path.basename(filename, path.extname(filename)).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40) ||
+      spec.mediaType;
+    const finalName = `${safeBase}-${Date.now()}${spec.ext}`;
+    const target = path.resolve(uploadsDir, finalName);
+    if (!target.startsWith(uploadsDir + path.sep)) {
+      fs.rmSync(sessionDir, { recursive: true, force: true });
+      res.status(400).json({ error: 'Invalid upload path.' });
+      return;
+    }
+
+    fs.writeFileSync(target, Buffer.concat(buffers));
+    fs.rmSync(sessionDir, { recursive: true, force: true });
+    res.status(201).json({ url: `/uploads/${finalName}`, mediaType: spec.mediaType });
+  }
+);
+
+app.post(
+  '/api/admin/upload-media',
+  requireAnyAdmin,
+  express.raw({ type: '*/*', limit: '25mb' }),
+  (req, res) => {
+    const rawName = String(req.headers['x-file-name'] || req.query.filename || 'media');
+    let filename = rawName;
+    try {
+      filename = decodeURIComponent(rawName);
+    } catch {
+      filename = rawName;
+    }
+    const contentType = String(req.headers['content-type'] || '');
+    const spec = resolveMediaSpec(contentType, filename);
+    if (!spec) {
+      res.status(400).json({ error: 'Unsupported media format. Upload PNG/JPG/WEBP images or MP4/WEBM/MOV videos.' });
+      return;
+    }
+
+    const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (buffer.length === 0) {
+      res.status(400).json({ error: 'Empty upload payload.' });
+      return;
+    }
+    if (buffer.length > spec.maxBytes) {
+      res.status(400).json({ error: `File exceeds maximum size (${Math.round(spec.maxBytes / (1024 * 1024))}MB).` });
+      return;
+    }
+
+    const safeBase =
+      path.basename(filename, path.extname(filename)).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40) ||
+      spec.mediaType;
+    const finalName = `${safeBase}-${Date.now()}${spec.ext}`;
+    const target = path.resolve(uploadsDir, finalName);
+    if (!target.startsWith(uploadsDir + path.sep)) {
+      res.status(400).json({ error: 'Invalid upload path.' });
+      return;
+    }
+    fs.writeFileSync(target, buffer);
+    res.status(201).json({ url: `/uploads/${finalName}`, mediaType: spec.mediaType });
+  }
+);
+
+app.use(express.json({ limit: '8mb' }));
 
 // Password hashing helpers using scrypt + timingSafeEqual
 function hashPassword(password: string): string {
@@ -820,7 +1066,7 @@ app.get('/api/admin/overview', requireAdmin, (_req, res) => {
   });
 });
 
-app.post('/api/admin/upload', requireAdmin, (req, res) => {
+app.post('/api/admin/upload', requireAnyAdmin, (req, res) => {
   const { filename, dataUrl } = req.body as { filename?: string; dataUrl?: string };
   if (!filename || !dataUrl) {
     res.status(400).json({ error: 'File payload required.' });
@@ -840,8 +1086,8 @@ app.post('/api/admin/upload', requireAdmin, (req, res) => {
   };
   const ext = extMap[match[1]];
   const buffer = Buffer.from(match[2], 'base64');
-  if (buffer.length > 3 * 1024 * 1024) {
-    res.status(400).json({ error: 'Image must be 3MB or smaller.' });
+  if (buffer.length > 5 * 1024 * 1024) {
+    res.status(400).json({ error: 'Image must be 5MB or smaller.' });
     return;
   }
   const safeBase = path.basename(filename, path.extname(filename)).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40) || 'asset';
@@ -875,8 +1121,8 @@ app.post('/api/admin/products', requireAdmin, (req, res) => {
       `INSERT INTO products (
         category_id, name, slug, brand, sku, price, old_price, discount_percent, stock,
         gender, sub_collection, fragrance_family, watch_style, bag_type, color, scent_notes,
-        short_description, description, featured, is_best_seller, is_new_arrival, is_sample
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+        short_description, description, featured, is_best_seller, is_new_arrival, video_url, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
     )
     .run(
       categoryId,
@@ -899,7 +1145,8 @@ app.post('/api/admin/products', requireAdmin, (req, res) => {
       String(b.description || name),
       b.featured ? 1 : 0,
       b.is_best_seller ? 1 : 0,
-      b.is_new_arrival ? 1 : 0
+      b.is_new_arrival ? 1 : 0,
+      String(b.video_url || '').trim().slice(0, 500)
     );
 
   const productId = Number(result.lastInsertRowid);
@@ -920,7 +1167,7 @@ app.put('/api/admin/products/:id', requireAdmin, (req, res) => {
       category_id = ?, name = ?, brand = ?, price = ?, old_price = ?, discount_percent = ?,
       stock = ?, gender = ?, sub_collection = ?, fragrance_family = ?, watch_style = ?, bag_type = ?,
       color = ?, scent_notes = ?, short_description = ?, description = ?,
-      featured = ?, is_best_seller = ?, is_new_arrival = ?, updated_at = CURRENT_TIMESTAMP
+      featured = ?, is_best_seller = ?, is_new_arrival = ?, video_url = ?, updated_at = CURRENT_TIMESTAMP
      WHERE id = ?`
   ).run(
     Number(b.category_id || 1),
@@ -942,6 +1189,7 @@ app.put('/api/admin/products/:id', requireAdmin, (req, res) => {
     b.featured ? 1 : 0,
     b.is_best_seller ? 1 : 0,
     b.is_new_arrival ? 1 : 0,
+    String(b.video_url || '').trim().slice(0, 500),
     id
   );
   if (Array.isArray(b.images) && b.images.length > 0) {

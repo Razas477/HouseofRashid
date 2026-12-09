@@ -368,10 +368,16 @@ export function CollectionPage({
                 className="w-full border border-[#130D0A]/20 px-3 py-2 text-sm bg-[#F7F0E6]"
               >
                 <option value="">All Brands</option>
+                <option value="Rolex">Rolex</option>
+                <option value="Rado">Rado</option>
+                <option value="Fitron">Fitron</option>
+                <option value="Universe Point">Universe Point</option>
+                <option value="Lookworld">Lookworld</option>
+                <option value="Victoria Royal">Victoria Royal</option>
+                <option value="Sveston Heritage">Sveston Heritage</option>
                 <option value="House of Rashid">House of Rashid</option>
                 <option value="House of Rashid Horology">House of Rashid Horology</option>
                 <option value="House of Rashid Atelier">House of Rashid Atelier</option>
-                <option value="Sveston Heritage">Sveston Heritage</option>
               </select>
             </div>
           </aside>

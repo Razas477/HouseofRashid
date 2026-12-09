@@ -39,7 +39,11 @@ export function Footer({ navigate, settings, firebaseUser }: FooterProps) {
     <footer className="bg-[#130D0A] text-[#F7F0E6] border-t border-[#C49A59]/25">
       <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-14 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-10">
         <div className="space-y-4">
-          <BrandLogo size="md" subtitle="Luxury Lifestyle Atelier" />
+          <BrandLogo
+            size="md"
+            subtitle="Luxury Lifestyle Atelier"
+            titleClassName="bg-[#0b0b0b] font-['Arial',sans-serif] !font-bold"
+          />
           <p className="text-sm text-[#F7F0E6]/70 leading-relaxed max-w-xs">
             Fine extrait fragrances, precision timepieces, and artisan leather goods curated for discerning patrons across Pakistan.
           </p>

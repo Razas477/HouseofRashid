@@ -94,7 +94,7 @@ export default function App() {
       }>('/api/storefront/bootstrap'),
       apiFetch<{ products: Product[] }>('/api/products'),
     ]);
-    setSettings(data.settings);
+    setSettings({ ...data.settings, ...fsData.settings });
     if (data.categories) setCategories(data.categories);
     setAllProducts(prodRes.products);
     setBestSellers(data.bestSellers);

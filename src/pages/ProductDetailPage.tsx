@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
-import { Heart, Minus, Plus, ShieldCheck, Star, Truck, RefreshCw } from 'lucide-react';
+import { Film, Heart, Minus, Plus, ShieldCheck, Star, Truck, RefreshCw } from 'lucide-react';
 import type { AppRoute, Product, Review } from '../types';
 import { apiFetch, formatPKR } from '../lib/api';
+import { parseProductVideo } from '../lib/media';
 import {
   fetchProductDetailFromFirestore,
   submitReviewToFirestore,
@@ -32,6 +33,7 @@ export function ProductDetailPage({
   const [reviews, setReviews] = useState<Review[]>([]);
   const [related, setRelated] = useState<Product[]>([]);
   const [activeImage, setActiveImage] = useState('');
+  const [showVideo, setShowVideo] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [tab, setTab] = useState<'description' | 'shipping' | 'reviews'>('description');
   const [revName, setRevName] = useState('');
@@ -48,6 +50,7 @@ export function ProductDetailPage({
         setReviews(fsDetail.reviews);
         setRelated(fsDetail.related);
         setActiveImage(fsDetail.product.primary_image);
+        setShowVideo(false);
         setQuantity(1);
         return;
       }
@@ -59,6 +62,7 @@ export function ProductDetailPage({
     setReviews(data.reviews);
     setRelated(data.related);
     setActiveImage(data.product.primary_image);
+    setShowVideo(false);
     setQuantity(1);
   }
 
@@ -106,29 +110,56 @@ export function ProductDetailPage({
 
   const isWishlisted = wishlistedIds.includes(product.id);
   const notes = (product.scent_notes || '').split('·').map((s) => s.trim()).filter(Boolean);
+  const parsedVideo = parseProductVideo(product.video_url);
 
   return (
     <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-16">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-        {/* Sticky Image Gallery */}
+        {/* Sticky Image & Video Gallery */}
         <div className="lg:col-span-6 space-y-4">
-          <div className="aspect-[5/4] bg-white border border-[#130D0A]/10 overflow-hidden">
-            <img
-              src={activeImage || product.primary_image}
-              alt={product.name}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
+          <div className="aspect-[5/4] bg-[#130D0A] border border-[#130D0A]/10 overflow-hidden">
+            {showVideo && parsedVideo ? (
+              parsedVideo.kind === 'native' ? (
+                <video
+                  src={parsedVideo.src}
+                  controls
+                  autoPlay
+                  playsInline
+                  preload="metadata"
+                  className="w-full h-full object-contain bg-black"
+                />
+              ) : (
+                <iframe
+                  src={parsedVideo.src}
+                  title={`${product.name} Video`}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  className="w-full h-full border-0 bg-black"
+                />
+              )
+            ) : (
+              <img
+                src={activeImage || product.primary_image}
+                alt={product.name}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover bg-white"
+              />
+            )}
           </div>
-          {product.images.length > 1 && (
-            <div className="flex gap-3">
+          {(product.images.length > 1 || Boolean(parsedVideo)) && (
+            <div className="flex flex-wrap gap-3">
               {product.images.map((img) => (
                 <button
                   key={img.id}
                   type="button"
-                  onClick={() => setActiveImage(img.image_url)}
+                  onClick={() => {
+                    setActiveImage(img.image_url);
+                    setShowVideo(false);
+                  }}
                   className={`w-24 h-20 border overflow-hidden ${
-                    activeImage === img.image_url ? 'border-[#4A1019] ring-1 ring-[#4A1019]' : 'border-[#130D0A]/15'
+                    !showVideo && activeImage === img.image_url
+                      ? 'border-[#4A1019] ring-1 ring-[#4A1019]'
+                      : 'border-[#130D0A]/15'
                   }`}
                 >
                   <img
@@ -139,6 +170,20 @@ export function ProductDetailPage({
                   />
                 </button>
               ))}
+              {parsedVideo && (
+                <button
+                  type="button"
+                  onClick={() => setShowVideo(true)}
+                  className={`w-24 h-20 border bg-[#130D0A] text-[#F7F0E6] flex flex-col items-center justify-center gap-1 transition-colors ${
+                    showVideo
+                      ? 'border-[#C49A59] ring-2 ring-[#C49A59]'
+                      : 'border-[#130D0A]/25 hover:border-[#C49A59]'
+                  }`}
+                >
+                  <Film className="w-5 h-5 text-[#C49A59]" />
+                  <span className="text-[10px] font-semibold uppercase tracking-wider">Video</span>
+                </button>
+              )}
             </div>
           )}
         </div>

@@ -35,6 +35,7 @@ export interface Product {
   review_count: number;
   is_sample: number;
   primary_image: string;
+  video_url?: string;
   images: ProductImage[];
 }
 

@@ -269,7 +269,7 @@ export function HomePage({
       </section>
 
       {/* 16:9 Black Video Showcase Placeholder */}
-      <CinematicCampaign />
+      <CinematicCampaign videoUrl={settings.campaign_video_url} />
 
       {/* Featured Perfumes, Watches & Bags */}
       <section className="bg-white/60 border-b border-[#130D0A]/10 py-16">

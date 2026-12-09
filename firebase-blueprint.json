@@ -40,6 +40,8 @@
         "social_tiktok": { "type": "string", "maxLength": 240 },
         "shipping_fee_pkr": { "type": "string", "maxLength": 20 },
         "bank_transfer_instructions": { "type": "string", "maxLength": 600 },
+        "hero_video_url": { "type": "string", "maxLength": 500 },
+        "campaign_video_url": { "type": "string", "maxLength": 4000 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["site_name", "announcement_text", "hero_headline", "hero_subtitle", "updatedAt"]
@@ -92,7 +94,8 @@
         "rating_avg": { "type": "number" },
         "review_count": { "type": "number" },
         "is_sample": { "type": "number" },
-        "primary_image": { "type": "string", "maxLength": 300 },
+        "primary_image": { "type": "string", "maxLength": 500 },
+        "video_url": { "type": "string", "maxLength": 500 },
         "imageUrls": { "type": "array" },
         "isActive": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },

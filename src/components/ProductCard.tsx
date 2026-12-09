@@ -1,6 +1,7 @@
-import { Heart, ShoppingBag, Star } from 'lucide-react';
+import { Film, Heart, ShoppingBag, Star } from 'lucide-react';
 import type { AppRoute, Product } from '../types';
 import { formatPKR } from '../lib/api';
+import { parseProductVideo } from '../lib/media';
 
 interface ProductCardProps {
   product: Product;
@@ -23,6 +24,7 @@ export function ProductCard({
     animateIndex !== undefined
       ? { animationDelay: `${Math.min(animateIndex, 8) * 75}ms` }
       : undefined;
+  const hasVideo = Boolean(parseProductVideo(product.video_url));
 
   return (
     <article
@@ -47,11 +49,19 @@ export function ProductCard({
           />
         </button>
 
-        {product.discount_percent > 0 && (
-          <span className="absolute top-3 left-3 bg-[#4A1019] text-[#F7F0E6] text-[11px] font-medium px-2 py-0.5 tracking-wide tabular-nums">
-            -{product.discount_percent}%
-          </span>
-        )}
+        <div className="absolute top-3 left-3 flex flex-col items-start gap-1.5 pointer-events-none">
+          {product.discount_percent > 0 && (
+            <span className="bg-[#4A1019] text-[#F7F0E6] text-[11px] font-medium px-2 py-0.5 tracking-wide tabular-nums">
+              -{product.discount_percent}%
+            </span>
+          )}
+          {hasVideo && (
+            <span className="bg-[#130D0A]/85 border border-[#C49A59]/40 text-[#F7F0E6] text-[10px] font-medium px-2 py-0.5 tracking-wider uppercase inline-flex items-center gap-1">
+              <Film className="w-3 h-3 text-[#C49A59]" />
+              <span>Video</span>
+            </span>
+          )}
+        </div>
 
         <button
           type="button"
